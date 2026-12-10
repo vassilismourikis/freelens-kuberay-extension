@@ -1,0 +1,149 @@
+.ray-page {
+  height: 100%;
+  min-height: 48px;
+  overflow: auto;
+  padding: 20px 24px 48px;
+  color: var(--textColorPrimary);
+}
+.ray-page h1,
+.ray-page h2,
+.ray-page h3,
+.ray-page h4 {
+  font-weight: 600;
+  margin: 1em 0 0.45em;
+}
+.ray-page h1 {
+  font-size: 24px;
+  margin: 0;
+}
+.ray-page h2 {
+  font-size: 19px;
+}
+.ray-page h3 {
+  font-size: 16px;
+}
+.ray-page p,
+.ray-page pre {
+  margin: 0.55em 0;
+}
+.ray-page header,
+.ray-line,
+.ray-controls,
+.ray-controls form,
+.ray-page nav {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ray-page header {
+  justify-content: space-between;
+}
+.ray-controls {
+  margin: 18px 0;
+  align-items: end;
+}
+.ray-controls form {
+  align-items: end;
+}
+.ray-page label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.ray-page select,
+.ray-page input,
+.ray-page button {
+  font: inherit;
+  color: inherit;
+  background: var(--contentColor);
+  border: 1px solid var(--borderColor);
+  border-radius: 3px;
+  padding: 5px 9px;
+}
+.ray-page button,
+.ray-page select {
+  cursor: pointer;
+}
+.ray-page nav {
+  border-bottom: 1px solid var(--borderColor);
+  gap: 0;
+}
+.ray-page nav button {
+  border: none;
+  border-radius: 0;
+  padding: 8px 15px;
+}
+.ray-page nav button[aria-current] {
+  border-bottom: 2px solid var(--primary);
+  font-weight: bold;
+}
+.ray-page aside,
+.ray-event {
+  border-left: 3px solid var(--colorWarning, #aa8539);
+  padding: 7px 12px;
+  margin: 12px 0;
+}
+.ray-page aside ul {
+  margin: 5px 0 0 16px;
+}
+.ray-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.ray-page table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.ray-page th,
+.ray-page td {
+  padding: 7px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--borderColor);
+  vertical-align: top;
+}
+.ray-page th,
+.ray-page dt,
+.ray-worker h3 span {
+  color: var(--textColorSecondary);
+  font-size: 12px;
+}
+.ray-page .ray-link,
+.ray-page a {
+  color: var(--colorInfo, #589bd1);
+}
+.ray-page .ray-link {
+  padding: 0;
+  border: none;
+  background: none;
+  text-decoration: underline;
+  text-align: left;
+}
+.ray-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px 20px;
+  margin: 12px 0;
+}
+.ray-page dd {
+  margin: 3px 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.ray-page pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ray-detail,
+.ray-worker {
+  border: 1px solid var(--borderColor);
+  padding: 12px 16px;
+  margin: 12px 0;
+}
+.ray-detail > h3:first-child,
+.ray-worker > h3:first-child {
+  margin-top: 0;
+}
+.ray-page small {
+  display: block;
+}

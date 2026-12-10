@@ -1,0 +1,39 @@
+{
+  "type": "module",
+  "main": "dist/main.js",
+  "renderer": "dist/renderer.js",
+  "files": [
+    "dist/**/*"
+  ],
+  "license": "MIT",
+  "packageManager": "pnpm@12.21.0+sha512.66fd8278ee28935ce951792d34367ff3af5c432a2756445823029533835b8da529bbe0be5130afd56ed0713fb8789e47bad82d93bd5ae2fe54b15562d6276ef0",
+  "name": "freelens-kuberay-extension",
+  "version": "0.1.0",
+  "description": "Read-only Ray job, worker and scheduling diagnostics for Freelens",
+  "engines": {
+    "node": ">=24.0.0",
+    "freelens": "^2.1.0"
+  },
+  "scripts": {
+    "build": "vite build && vite build --mode main",
+    "type:check": "tsc -p src/main && tsc -p src/renderer && tsc -p test && tsc -p tsconfig.json",
+    "test": "vitest run",
+    "package": "pnpm build && pnpm pack && node build/checksum.mjs"
+  },
+  "devDependencies": {
+    "@freelensapp/extensions": "2.1.0",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "24.19.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "esbuild": "0.28.2",
+    "jsdom": "31.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.1"
+  }
+}
