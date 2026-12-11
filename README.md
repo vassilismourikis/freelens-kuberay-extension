@@ -2,7 +2,7 @@
 
 Inspect Ray jobs, GPU worker activity, scheduling events, and logs from the **Ray** section of the Freelens cluster sidebar. The extension is built for Freelens 2.1.x and uses your existing Kubernetes credentials for read-only access.
 
-[Download the latest release](https://github.com/vassilismourikis/freelens-kuberay-extension/releases/latest) · [Install or update](#install-or-update) · [Troubleshooting](#troubleshooting) · [Kubernetes permissions](#minimum-kubernetes-rbac)
+[Download the latest release](https://github.com/vmourikis/freelens-kuberay-extension/releases/latest) · [Install or update](#install-or-update) · [Troubleshooting](#troubleshooting) · [Kubernetes permissions](#minimum-kubernetes-rbac)
 
 ![RayClusters view showing ready worker pods, job and activity counts, cluster configuration, and worker groups](docs/images/rayclusters.png)
 
@@ -10,7 +10,7 @@ Inspect Ray jobs, GPU worker activity, scheduling events, and logs from the **Ra
 
 ## Install or update
 
-1. Download the installable `.tgz` and its matching `.tgz.sha256` from **Assets** on the latest release. Save both in the same directory. [Latest release](https://github.com/vassilismourikis/freelens-kuberay-extension/releases/latest)
+1. Download the installable `.tgz` and its matching `.tgz.sha256` from **Assets** on the latest release. Save both in the same directory. [Latest release](https://github.com/vmourikis/freelens-kuberay-extension/releases/latest)
 2. In Freelens, open **Extensions** with **Ctrl+Shift+E** or **Cmd+Shift+E** on macOS. Enter the absolute path to the `.tgz` file and choose **Install**. Installing the new tarball replaces an existing installation of the extension. [Freelens installation behavior](https://github.com/freelensapp/freelens/blob/v2.1.0/docs/extensions/api.md#delivery)
 3. Open your Kubernetes cluster, expand **Ray** in the left sidebar, and select **RayClusters**. Choose a RayCluster in the dropdown. If you have namespace-scoped access, enter its namespace and choose **Apply**.
 
