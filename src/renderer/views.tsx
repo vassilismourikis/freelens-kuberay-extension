@@ -1,16 +1,15 @@
 import { Renderer } from "@freelensapp/extensions";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { podPath, readCluster } from "./data";
 import type { KubeData, RayData } from "./data";
-import { activity, nodeForJob, snapshot, versionHint } from "./evidence";
+import { activity, jobsFor, nodeForJob, snapshot, versionHint } from "./evidence";
 import { obj } from "./schema";
 import type { Cluster, Job, Pod, container } from "./schema";
+import { fmt, Status, unknown } from "./ui";
 
 type Snapshot = ReturnType<typeof snapshot>;
 export type IdleSample = { ms: number; at: number };
 type ViewProps = { c: Cluster; k: KubeData; ray?: RayData; previousIdle?: Map<string, IdleSample> };
-const unknown = "unknown";
-const fmt = (ms?: number) => (ms ? new Date(ms).toISOString().replace("T", " ").replace("Z", " UTC") : unknown);
 const sec = (s?: number) => (s === undefined ? unknown : s + " s");
 const bytes = (n?: number) => (n === undefined ? unknown : n.toLocaleString() + " B");
 function gpu(containers: ReturnType<typeof container>[]) {
@@ -64,63 +63,88 @@ export function PodLink({ p }: { p: Pod }) {
     </span>
   );
 }
-export function Clusters({ c, k, ray }: ViewProps) {
+export function Clusters({ c, k, ray, busy }: ViewProps & { busy: boolean }) {
   const heads = k.pods.items.filter((p) => p.labels["ray.io/node-type"] === "head");
+  const workers = k.pods.items.filter((p) => p.labels["ray.io/node-type"] === "worker" && !p.deleted);
+  const ready = workers.filter((p) => p.ready).length;
+  const metrics = [
+    ["Worker pods ready", k.pods.issue ? ready : `${ready} / ${workers.length}`, k.pods.issue && "Partial pod data"],
+    [
+      "Failed jobs observed",
+      jobsFor(k, ray).filter((job) => job.status === "FAILED").length,
+      !ray || ray.jobs.issue || k.jobs.issue ? "Partial job data" : undefined,
+    ],
+    ["Running task rows", ray?.tasks.items.length, ray?.tasks.issue && "Partial task data"],
+    ["Live actor rows", ray?.actors.items.length, ray?.actors.issue && "Partial actor data"],
+  ] as const;
   return (
     <>
-      <h2>Cluster configuration</h2>
-      <Facts
-        values={{
-          Namespace: c.ns,
-          "Ray version (spec)": c.version,
-          "Dashboard runtime version": ray?.version.items[0],
-          "Head pod": c.head ?? (heads.length === 1 ? heads[0].name : unknown),
-          "Dashboard Service proxy": k.proxy?.split("/services/")[1]?.split("/")[0] ?? unknown,
-          "In-tree autoscaling": c.autoscaling === undefined ? unknown : c.autoscaling ? "enabled" : "disabled",
-          "Cluster idle timeout": sec(c.idle),
-        }}
-      />
-      <h3>Worker groups</h3>
-      <div className="ray-scroll">
-        <table>
-          <thead>
-            <tr>
-              {[
-                "Group",
-                "Minimum",
-                "Maximum",
-                "Ready pods",
-                "Kubernetes GPU requests per pod",
-                "Group idle timeout",
-              ].map((h) => (
-                <th key={h}>{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {c.groups.map((g, i) => (
-              <tr key={i}>
-                <td>{g.name}</td>
-                <td>{g.min ?? unknown}</td>
-                <td>{g.max ?? unknown}</td>
-                <td>
-                  {k.pods.issue
-                    ? unknown
-                    : k.pods.items.filter(
-                        (p) =>
-                          p.labels["ray.io/node-type"] === "worker" &&
-                          p.labels["ray.io/group"] === g.name &&
-                          p.ready &&
-                          !p.deleted,
-                      ).length}
-                </td>
-                <td>{gpu(g.containers)}</td>
-                <td>{sec(g.idle)}</td>
+      <dl className="ray-metrics" aria-label="Cluster summary">
+        {metrics.map(([label, count, note]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{typeof count === "number" ? count.toLocaleString() : (count ?? "—")}</dd>
+            {(note || count === undefined) && (
+              <dd className="ray-metric-note">{note || (busy ? "Reading dashboard" : "Unavailable")}</dd>
+            )}
+          </div>
+        ))}
+      </dl>
+      <section className="ray-panel">
+        <h2>Cluster configuration</h2>
+        <Facts
+          values={{
+            Namespace: c.ns,
+            "Ray version (spec)": c.version,
+            "Dashboard runtime version": ray?.version.items[0],
+            "Head pod": c.head ?? (heads.length === 1 ? heads[0].name : unknown),
+            "Dashboard Service proxy": k.proxy?.split("/services/")[1]?.split("/")[0] ?? unknown,
+            "In-tree autoscaling": c.autoscaling === undefined ? unknown : c.autoscaling ? "enabled" : "disabled",
+            "Cluster idle timeout": sec(c.idle),
+          }}
+        />
+      </section>
+      <h2>Worker groups</h2>
+      {!c.groups.length ? (
+        <p className="ray-empty">No worker groups configured.</p>
+      ) : (
+        <div className="ray-scroll">
+          <table>
+            <thead>
+              <tr>
+                {[
+                  "Group",
+                  "Minimum",
+                  "Maximum",
+                  "Ready pods",
+                  "Kubernetes GPU requests per pod",
+                  "Group idle timeout",
+                ].map((h) => (
+                  <th key={h} scope="col">
+                    {h}
+                  </th>
+                ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {c.groups.map((g, i) => (
+                <tr key={i}>
+                  <th scope="row">{g.name ?? unknown}</th>
+                  <td>{g.min ?? unknown}</td>
+                  <td>{g.max ?? unknown}</td>
+                  <td>
+                    {k.pods.issue
+                      ? unknown
+                      : workers.filter((p) => p.labels["ray.io/group"] === g.name && p.ready).length}
+                  </td>
+                  <td>{gpu(g.containers)}</td>
+                  <td>{sec(g.idle)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </>
   );
 }
@@ -131,7 +155,9 @@ function Containers({ p }: { p: Pod }) {
         <thead>
           <tr>
             {["Container", "Memory limit", "Restarts", "Current termination", "Previous termination"].map((h) => (
-              <th key={h}>{h}</th>
+              <th key={h} scope="col">
+                {h}
+              </th>
             ))}
           </tr>
         </thead>
@@ -170,68 +196,83 @@ function JobDetail({ job, ray, evidence }: ViewProps & { job: Job; evidence: Sna
   const incarnation = nodeForJob(job, p, evidence.nodes);
   const stats = p && incarnation ? ray?.summary.items.find((s) => s.id === incarnation.id) : undefined;
   return (
-    <section className="ray-detail" aria-label="Job evidence">
-      <h3>{job.submission ?? job.id ?? job.cr}</h3>
+    <section className="ray-job-detail" aria-label="Job evidence">
+      <h2>{job.submission ?? job.id ?? job.cr}</h2>
       <Facts
         values={{
-          "Job status": job.status,
-          "Submission ID": job.submission,
-          "Ray job ID": job.id,
-          "KubeRay RayJob": job.cr ?? "no confirmed link",
-          "RayJob deployment status": job.deployment,
-          "Ray job started": fmt(job.start),
-          [job.status === "FAILED" ? "Ray failure time" : "Ray job ended"]: fmt(job.end),
-          "Driver Ray node ID": job.node,
-          "Ray node started": fmt(incarnation?.start),
-          "Ray node ended": fmt(incarnation?.end),
-          "Ray driver IP": job.ip,
-          "Entrypoint agent IP": job.agentIp,
-          "Driver PID": job.pid,
-          "Driver exit code": job.exit,
+          Started: fmt(job.start),
+          [job.status === "FAILED" ? "Failure time" : "Ended"]: fmt(job.end),
           "Driver pod": p ? <PodLink p={p} /> : "driver pod unknown",
-          "Pod match evidence": match.evidence,
+          "Driver exit code": job.exit,
         }}
       />
-      <h4>Entrypoint</h4>
-      <pre>{job.entry ?? unknown}</pre>
       {p && (
         <>
-          <h4>Kubernetes container evidence</h4>
-          <p>
-            Pod UID <code>{p.uid}</code> · created {fmt(p.created)}. Open the pod name to inspect its native detail
-            drawer.
-          </p>
+          <h3>Container terminations</h3>
           <Containers p={p} />
         </>
       )}
-      <h4>Object-store measurement</h4>
-      <p>
-        {stats?.used !== undefined ? (
-          <>
-            Node sample {fmt(stats.sampled)} · {bytes(stats.used)} used of {bytes(stats.capacity)}
-            {stats.capacity ? " (" + Math.round((100 * stats.used) / stats.capacity) + "% occupied)" : ""}. This sample
-            describes node object-store occupancy at collection time.
-          </>
-        ) : (
-          "Object-store usage unknown for the matched node."
-        )}
-      </p>
+      <details className="ray-disclosure">
+        <summary>Job and driver details</summary>
+        <Facts
+          values={{
+            "Submission ID": job.submission,
+            "Ray job ID": job.id,
+            "KubeRay RayJob": job.cr ?? "no confirmed link",
+            "RayJob deployment status": job.deployment,
+            "Driver Ray node ID": job.node,
+            "Ray node started": fmt(incarnation?.start),
+            "Ray node ended": fmt(incarnation?.end),
+            "Ray driver IP": job.ip,
+            "Entrypoint agent IP": job.agentIp,
+            "Driver PID": job.pid,
+            "Pod UID": p?.uid,
+            "Pod created": fmt(p?.created),
+            "Pod match evidence": match.evidence,
+          }}
+        />
+        <h3>Entrypoint</h3>
+        <pre>{job.entry ?? unknown}</pre>
+        <h3>Node object-store measurement</h3>
+        <p>
+          {stats?.used !== undefined ? (
+            <>
+              {fmt(stats.sampled)} · {bytes(stats.used)} used of {bytes(stats.capacity)}
+            </>
+          ) : (
+            "Object-store usage unknown for the matched node."
+          )}
+          {stats?.used !== undefined && stats.capacity
+            ? ` (${Math.round((100 * stats.used) / stats.capacity)}% occupied)`
+            : ""}
+        </p>
+      </details>
     </section>
   );
 }
-export function Jobs(props: ViewProps) {
+export function Jobs(props: ViewProps & { busy: boolean }) {
   const evidence = useMemo(() => snapshot(props.c, props.k, props.ray), [props.c, props.k, props.ray]);
   const all = evidence.jobs,
     [filter, setFilter] = useState("ALL"),
+    [query, setQuery] = useState(""),
     [key, setKey] = useState("");
-  const items = all.filter((j) => filter === "ALL" || j.status === filter);
-  const selected = items.find((j) => j.key === key);
+  const needle = query.trim().toLowerCase();
+  const items = all.filter((j) => {
+    const pod = evidence.matches.get(j.key)?.pod?.name;
+    return (
+      (filter === "ALL" || j.status === filter) &&
+      (!needle || [j.submission, j.id, j.cr, pod].some((value) => value?.toLowerCase().includes(needle)))
+    );
+  });
   return (
-    <>
-      <div className="ray-line">
-        <h2>Jobs</h2>
+    <section className="ray-section" aria-label="Job results">
+      <div className="ray-toolbar">
         <label>
-          Status{" "}
+          Search jobs
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </label>
+        <label>
+          Status
           <select
             value={filter}
             onChange={(e) => {
@@ -242,54 +283,97 @@ export function Jobs(props: ViewProps) {
             {Array.from(
               new Set(["ALL", "RUNNING", "FAILED", ...all.map((j) => j.status).filter((s): s is string => !!s)]),
             ).map((s) => (
-              <option key={s}>{s}</option>
+              <option key={s} value={s}>
+                {s === "ALL" ? "All statuses" : s}
+              </option>
             ))}
           </select>
         </label>
+        <p aria-live="polite">
+          {items.length.toLocaleString()} of {all.length.toLocaleString()} jobs shown
+        </p>
       </div>
       {items.length ? (
         <div className="ray-scroll">
           <table>
             <thead>
               <tr>
-                {["Submission / job", "Status", "Ray job ID", "Source", "Driver pod"].map((h) => (
-                  <th key={h}>{h}</th>
+                {["Job", "Status", "Driver pod", "Started", "Source"].map((h) => (
+                  <th key={h} scope="col">
+                    {h}
+                  </th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {items.map((j) => (
-                <tr key={j.key} aria-selected={j.key === key}>
-                  <td>
-                    <button className="ray-link" onClick={() => setKey(j.key)}>
-                      {j.submission ?? j.id ?? j.cr}
-                    </button>
-                  </td>
-                  <td>{j.status ?? unknown}</td>
-                  <td>{j.id ?? unknown}</td>
-                  <td>{j.cr ? "RayJob · " + j.cr : j.type}</td>
-                  <td>{evidence.matches.get(j.key)?.pod?.name ?? "driver pod unknown"}</td>
-                </tr>
+                <Fragment key={j.key}>
+                  <tr data-selected={j.key === key || undefined}>
+                    <th scope="row">
+                      <button
+                        className="ray-link"
+                        aria-expanded={j.key === key}
+                        onClick={() => setKey(j.key === key ? "" : j.key)}
+                      >
+                        {j.submission ?? j.id ?? j.cr}
+                      </button>
+                      {j.submission && j.id && <small>{j.id}</small>}
+                    </th>
+                    <td>
+                      <Status value={j.status} />
+                    </td>
+                    <td>{evidence.matches.get(j.key)?.pod?.name ?? unknown}</td>
+                    <td>{fmt(j.start)}</td>
+                    <td>{j.cr ? "RayJob · " + j.cr : j.type}</td>
+                  </tr>
+                  {j.key === key && (
+                    <tr className="ray-expanded-row">
+                      <td colSpan={5}>
+                        <JobDetail {...props} job={j} evidence={evidence} />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               ))}
             </tbody>
           </table>
         </div>
       ) : (
-        <p>
-          {!props.ray || props.ray.jobs.issue || props.k.jobs.issue
-            ? "No matching jobs in available evidence."
-            : "No matching jobs."}
-        </p>
+        !props.busy && (
+          <p className="ray-empty">
+            {!props.ray || props.ray.jobs.issue || props.k.jobs.issue
+              ? "No matching jobs in available evidence."
+              : "No matching jobs."}
+          </p>
+        )
       )}
-      {selected && <JobDetail {...props} job={selected} evidence={evidence} />}
-    </>
+    </section>
   );
 }
-function observed(items: (string | undefined)[], incomplete: boolean) {
+function Observed({ rows, incomplete }: { rows: (string | undefined)[]; incomplete: boolean }) {
+  const items = rows.filter(Boolean);
+  if (!items.length && !incomplete) return "none reported";
   return (
-    [items.filter(Boolean).join(" · "), incomplete ? "unknown (incomplete activity data)" : ""]
-      .filter(Boolean)
-      .join(" · ") || "none reported"
+    <>
+      {items.length > 0 && (
+        <ul className="ray-activity-list">
+          {items.slice(0, 3).map((item, i) => (
+            <li key={i}>{item}</li>
+          ))}
+        </ul>
+      )}
+      {items.length > 3 && (
+        <details>
+          <summary>{items.length - 3} more</summary>
+          <ul className="ray-activity-list">
+            {items.slice(3).map((item, i) => (
+              <li key={i}>{item}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {incomplete && <small className="ray-incomplete">unknown (incomplete activity data)</small>}
+    </>
   );
 }
 function Worker({ p, c, k, ray, evidence, previousIdle }: { p: Pod; evidence: Snapshot } & ViewProps) {
@@ -298,13 +382,16 @@ function Worker({ p, c, k, ray, evidence, previousIdle }: { p: Pod; evidence: Sn
   const previous = a.n && previousIdle?.get(p.uid + "/" + a.n.id);
   const events = k.events.items.filter((e) => e.uid === p.uid).sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
   return (
-    <article className="ray-worker">
-      <h3>
-        <PodLink p={p} /> <span>{p.phase ?? unknown}</span>
-      </h3>
+    <article className="ray-panel ray-worker">
+      <header className="ray-worker-header">
+        <h3>
+          <PodLink p={p} />
+        </h3>
+        <Status value={p.phase} />
+      </header>
       {p.phase === "Pending" && (
-        <section className="ray-event">
-          <h4>GPU scheduling evidence</h4>
+        <section className="ray-notice">
+          <h4>Scheduling evidence</h4>
           {events.length ? (
             events.map((e, i) => (
               <p key={i}>
@@ -322,52 +409,69 @@ function Worker({ p, c, k, ray, evidence, previousIdle }: { p: Pod; evidence: Sn
       <Facts
         values={{
           "Worker group": p.labels["ray.io/group"],
-          "Pod IP": p.ip,
-          "Ray node ID": a.n?.id,
           "Kubernetes GPU requests": gpu([...p.containers, ...p.extraRequests]),
-          "Ray logical resource usage": a.stats?.logical,
           "Measured GPU utilization":
             a.stats?.devices
               .filter((d) => d.utilization !== undefined)
               .map((d) => "device " + d.index + " · " + d.utilization + "%")
               .join(", ") || unknown,
-          "Active drivers": observed(
-            a.knownDrivers.map((j) => j.submission ?? j.id),
-            a.unknownDrivers,
-          ),
-          "Live actors · Ray logical requirements": observed(
-            a.actors.map((x) =>
-              [x.name, x.id, "job " + (x.job ?? unknown), x.resources ?? "resources unknown"].join(" · "),
-            ),
-            a.missing("actors"),
-          ),
-          "Tasks in RUNNING state": observed(
-            a.tasks.map((t) => (t.name ?? t.id) + " · job " + (t.job ?? unknown)),
-            a.missing("tasks"),
-          ),
-          "Serve replicas": observed(
-            a.serve.map((r) => [r.app, r.deployment, r.id, r.actor, r.state].filter(Boolean).join(" / ")),
-            a.missing("serve"),
-          ),
+          "Ray logical resource usage": a.stats?.logical,
           "Observed idle duration": a.idle === undefined ? unknown : a.idle + " ms",
-          "Idle timer comparison":
-            a.idle !== undefined && a.idleAt && previous && a.idleAt > previous.at
-              ? previous.ms +
-                " ms at " +
-                fmt(previous.at) +
-                " → " +
-                a.idle +
-                " ms at " +
-                fmt(a.idleAt) +
-                (a.idle < previous.ms ? " · timer decreased; intervening work is possible" : "")
-              : "two timed samples required",
           "Configured idle timeout": sec(group?.idle ?? c.idle),
-          "Group minimum replicas": group?.min,
-          "Object-store bytes used": bytes(a.stats?.used),
-          "Node metrics sampled": fmt(a.stats?.sampled),
         }}
       />
-      <Containers p={p} />
+      <h4>Observed activity</h4>
+      <Facts
+        values={{
+          "Active drivers": (
+            <Observed rows={a.knownDrivers.map((j) => j.submission ?? j.id)} incomplete={a.unknownDrivers} />
+          ),
+          "Live actors": (
+            <Observed
+              rows={a.actors.map((x) =>
+                [x.name, x.id, "job " + (x.job ?? unknown), x.resources ?? "resources unknown"].join(" · "),
+              )}
+              incomplete={a.missing("actors")}
+            />
+          ),
+          "Tasks in RUNNING state": (
+            <Observed
+              rows={a.tasks.map((t) => (t.name ?? t.id) + " · job " + (t.job ?? unknown))}
+              incomplete={a.missing("tasks")}
+            />
+          ),
+          "Serve replicas": (
+            <Observed
+              rows={a.serve.map((r) => [r.app, r.deployment, r.id, r.actor, r.state].filter(Boolean).join(" / "))}
+              incomplete={a.missing("serve")}
+            />
+          ),
+        }}
+      />
+      <details
+        className="ray-disclosure"
+        open={p.containers.some((container) => container.current || container.previous)}
+      >
+        <summary>Containers and terminations</summary>
+        <Containers p={p} />
+      </details>
+      <details className="ray-disclosure">
+        <summary>Node and autoscaler details</summary>
+        <Facts
+          values={{
+            "Pod IP": p.ip,
+            "Ray node ID": a.n?.id,
+            "Idle timer comparison":
+              a.idle !== undefined && a.idleAt && previous && a.idleAt > previous.at
+                ? `${previous.ms} ms at ${fmt(previous.at)} → ${a.idle} ms at ${fmt(a.idleAt)}` +
+                  (a.idle < previous.ms ? " · timer decreased. Intervening work is possible." : "")
+                : "Two timed samples required",
+            "Group minimum replicas": group?.min,
+            "Object-store bytes used": bytes(a.stats?.used),
+            "Node metrics sampled": fmt(a.stats?.sampled),
+          }}
+        />
+      </details>
     </article>
   );
 }
@@ -386,13 +490,29 @@ export function Workers(props: ViewProps) {
   const rest = others.filter((p) => !holding.includes(p));
   return (
     <>
-      <h2>Workers</h2>
-      <p>
-        Compare the scheduler event with each running pod’s Kubernetes GPU request and Ray activity. A live CPU-only
-        actor can keep a GPU worker busy.
-      </p>
-      <section className="ray-detail">
-        <h3>Idle scale-down</h3>
+      {!workers.length && (
+        <p className="ray-empty">{k.pods.issue ? "No workers in the available pod data." : "No worker pods found."}</p>
+      )}
+      {(
+        [
+          ["Pending workers", pending],
+          ["Running workers requesting GPUs", holding],
+          ["Other workers", rest],
+        ] as const
+      )
+        .filter(([, list]) => list.length)
+        .map(([label, list]) => (
+          <section className="ray-section" key={label}>
+            <h2>
+              {label} <small>{list.length.toLocaleString()}</small>
+            </h2>
+            {list.map((p) => (
+              <Worker key={p.uid} p={p} evidence={evidence} {...props} />
+            ))}
+          </section>
+        ))}
+      <details className="ray-panel">
+        <summary>Idle scale-down and Ray version</summary>
         <p>
           <strong>
             Version evidence · {version ?? unknown} ({ray?.version.items[0] ? "dashboard runtime" : "RayCluster spec"})
@@ -406,23 +526,8 @@ export function Workers(props: ViewProps) {
           For observed symptoms, compare the worker’s measured idle duration with its group timeout, minimum replicas
           and live workloads. An absent timer leaves resets unverified.
         </p>
-      </section>
-      {(
-        [
-          ["Pending workers", pending],
-          ["Running workers requesting GPUs", holding],
-          ["Other workers", rest],
-        ] as const
-      ).map(([label, list]) => (
-        <section key={label}>
-          <h3>{label}</h3>
-          {list.length ? (
-            list.map((p) => <Worker key={p.uid} p={p} evidence={evidence} {...props} />)
-          ) : (
-            <p>{k.pods.issue ? unknown : "None observed."}</p>
-          )}
-        </section>
-      ))}
+        <p>A live CPU-only actor can keep a GPU worker busy.</p>
+      </details>
     </>
   );
 }

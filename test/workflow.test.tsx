@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import RayRenderer from "../src/renderer/index";
 import { RayPage } from "../src/renderer/page";
 import { clusterRow, droppedTaskEventsResult, fixture, proxy, state } from "./fixtures";
 const showDetails = vi.hoisted(() => vi.fn());
 vi.mock("@freelensapp/extensions", () => ({
-  Renderer: { Navigation: { showDetails }, K8sApi: { namespaceStore: { contextNamespaces: ["lab"] } } },
+  Renderer: {
+    LensExtension: class {},
+    Navigation: { showDetails },
+    K8sApi: { namespaceStore: { contextNamespaces: ["lab"] } },
+  },
 }));
 beforeEach(() => {
   vi.stubGlobal(
@@ -34,11 +39,8 @@ function mockConnection(options: Parameters<typeof fixture>[0] = {}) {
   return fetcher;
 }
 async function selectFailedJob() {
-  render(<RayPage />);
-  await screen.findByText("Cluster configuration");
-  fireEvent.change(screen.getByLabelText("RayCluster"), { target: { value: "sample" } });
-  fireEvent.click(screen.getByRole("button", { name: "Jobs" }));
-  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "FAILED" } });
+  render(<RayPage view="jobs" />);
+  fireEvent.change(await screen.findByLabelText("Status"), { target: { value: "FAILED" } });
   fireEvent.click(await screen.findByRole("button", { name: "batch-1" }));
   return screen.findByRole("region", { name: "Job evidence" });
 }
@@ -60,21 +62,20 @@ it("withholds the drawer when a name has been reused before the click", async ()
 });
 it("keeps pod details and scheduling events usable when every dashboard request gets 403", async () => {
   mockConnection({ denied: true });
-  render(<RayPage />);
+  render(<RayPage view="workers" />);
   await screen.findByText(/Ray jobs · Access denied/);
-  fireEvent.click(screen.getByRole("button", { name: "Workers" }));
   expect(screen.getByText(/0\/2 nodes available/)).toBeTruthy();
   expect(screen.getAllByText("unknown (incomplete activity data)").length).toBeGreaterThan(0);
   expect(screen.getAllByText("OOMKilled").length).toBeGreaterThan(0);
 });
 function workerTasks() {
-  fireEvent.click(screen.getByRole("button", { name: "Workers" }));
   const worker = screen.getByRole("button", { name: "worker-b" }).closest("article")!;
-  return within(worker).getByText("Tasks in RUNNING state").nextElementSibling?.textContent;
+  const value = within(worker).getByText("Tasks in RUNNING state").nextElementSibling!;
+  return value.childElementCount ? Array.from(value.children, (element) => element.textContent) : [value.textContent];
 }
 it("reports Ray 2.52.1 dropped task-status events when no running rows were returned", async () => {
   const fetcher = mockConnection({ rayVersion: "2.52.1", taskResult: droppedTaskEventsResult });
-  render(<RayPage />);
+  render(<RayPage view="workers" />);
   await screen.findByText("Ray tasks · 0 running tasks returned. Ray reports 726,977 dropped task-status events.");
   const request = fetcher.mock.calls.find(([path]) => path.startsWith("/api-kube" + proxy + "/api/v0/tasks?"));
   const params = new URLSearchParams(request?.[0].split("?")[1]);
@@ -82,17 +83,16 @@ it("reports Ray 2.52.1 dropped task-status events when no running rows were retu
   expect(params.get("filter_keys")).toBe("state");
   expect(params.get("filter_predicates")).toBe("=");
   expect(params.get("filter_values")).toBe("RUNNING");
-  expect(workerTasks()).toBe("unknown (incomplete activity data)");
+  expect(workerTasks()).toEqual(["unknown (incomplete activity data)"]);
 });
 it.each([0, 42])("shows no task gap for zero matches with %i task records before filtering", async (total) => {
   mockConnection({
     rayVersion: "2.52.1",
     taskResult: { ...state([]).data.result, total, num_after_truncation: total },
   });
-  render(<RayPage />);
-  await screen.findByText("2.52.1");
+  render(<RayPage view="workers" />);
+  await waitFor(() => expect(workerTasks()).toEqual(["none reported"]));
   expect(screen.queryByText(/^Ray tasks ·/)).toBeNull();
-  expect(workerTasks()).toBe("none reported");
 });
 it("reports how many matching tasks were returned and preserves the rows when limited", async () => {
   const tasks = Array.from({ length: 1000 }, (_, i) => ({
@@ -106,11 +106,11 @@ it("reports how many matching tasks were returned and preserves the rows when li
     rayVersion: "2.52.1",
     taskResult: { ...state(tasks).data.result, total: 1009, num_after_truncation: 1002, num_filtered: 1001 },
   });
-  render(<RayPage />);
+  render(<RayPage view="workers" />);
   await screen.findByText(
     "Ray tasks · 1,000 of 1,001 matching tasks returned. Ray reports 7 dropped task-status events.",
   );
-  expect(workerTasks()).toBe("step-0 · job 01000000 · unknown (incomplete activity data)");
+  expect(workerTasks()).toEqual(["step-0 · job 01000000", "unknown (incomplete activity data)"]);
 });
 it("surfaces nonempty warning text from Ray", async () => {
   mockConnection({
@@ -120,19 +120,19 @@ it("surfaces nonempty warning text from Ray", async () => {
       warnings: ["", " ", "Some task events are unavailable."],
     },
   });
-  render(<RayPage />);
+  render(<RayPage view="workers" />);
   await screen.findByText(
     "Ray tasks · 0 running tasks returned. Task data is incomplete. · Some task events are unavailable.",
   );
-  expect(workerTasks()).toBe("unknown (incomplete activity data)");
+  expect(workerTasks()).toEqual(["unknown (incomplete activity data)"]);
 });
 it("keeps task evidence incomplete when counters are missing", async () => {
   mockConnection({ rayVersion: "2.52.1", taskResult: { total: 726977, result: [] } });
-  render(<RayPage />);
+  render(<RayPage view="workers" />);
   await screen.findByText(
     "Ray tasks · 0 running tasks returned. Ray task counters are incomplete. Ray reports total = 726,977.",
   );
-  expect(workerTasks()).toBe("unknown (incomplete activity data)");
+  expect(workerTasks()).toEqual(["unknown (incomplete activity data)"]);
 });
 it.each(["2.53.0", null])("reports raw counters when the runtime version is %s", async (rayVersion) => {
   mockConnection({ rayVersion, taskResult: droppedTaskEventsResult });
@@ -140,6 +140,48 @@ it.each(["2.53.0", null])("reports raw counters when the runtime version is %s",
   await screen.findByText(
     "Ray tasks · 0 running tasks returned. Ray reports total = 726,977, num_after_truncation = 0, num_filtered = 0.",
   );
+});
+it("registers each Ray resource as a native child of the Ray sidebar entry", () => {
+  const extension = new RayRenderer({} as ConstructorParameters<typeof RayRenderer>[0]);
+  const menus = extension.clusterPageMenus.filter((menu) => menu.parentId === "ray");
+  expect(menus.map((menu) => menu.title)).toEqual([
+    "RayClusters",
+    "Jobs",
+    "Workers",
+    "Nodes",
+    "Actors",
+    "Tasks",
+    "Serve replicas",
+  ]);
+  expect(menus.map((menu) => menu.target?.pageId)).toEqual(extension.clusterPages.map((page) => page.id));
+  expect(new Set(extension.clusterPages.map((page) => page.id)).size).toBe(menus.length);
+});
+it.each([
+  ["Nodes", "192.0.2.11"],
+  ["Actors", "actor-cpu"],
+  ["Tasks", "task-b"],
+  ["Serve replicas", "r1"],
+])("opens a searchable %s results page from its sidebar registration", async (title, id) => {
+  mockConnection();
+  const extension = new RayRenderer({} as ConstructorParameters<typeof RayRenderer>[0]);
+  const menu = extension.clusterPageMenus.find((entry) => entry.title === title);
+  const Page = extension.clusterPages.find((page) => page.id === menu?.target?.pageId)!.components.Page;
+  render(<Page params={{}} />);
+  expect(screen.getByRole("heading", { name: title, level: 1 })).toBeTruthy();
+  expect(await screen.findByRole("rowheader", { name: new RegExp(id.replaceAll(".", "\\.")) })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Search rows"), { target: { value: "no such record" } });
+  expect(screen.getByText("No rows match the search.")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Search rows"), { target: { value: id } });
+  expect(screen.getAllByRole("rowheader")).toHaveLength(1);
+});
+it("keeps dropped task-status events visible on the Tasks page", async () => {
+  mockConnection({ rayVersion: "2.52.1", taskResult: droppedTaskEventsResult });
+  render(<RayPage view="tasks" />);
+  const gaps = await screen.findByRole("complementary", { name: "Evidence gaps" });
+  expect(
+    within(gaps).getByText("Ray tasks · 0 running tasks returned. Ray reports 726,977 dropped task-status events."),
+  ).toBeTruthy();
+  expect(screen.getByText("No rows in the available evidence.")).toBeTruthy();
 });
 it("cancels outstanding reads on RayCluster selection change and unmount", async () => {
   const pending: AbortSignal[] = [];
@@ -160,4 +202,22 @@ it("cancels outstanding reads on RayCluster selection change and unmount", async
   expect(pending.slice(0, 4).every((s) => s.aborted)).toBe(true);
   page.unmount();
   expect(pending.every((s) => s.aborted)).toBe(true);
+});
+it("remembers the selected RayCluster when another sidebar page mounts", async () => {
+  const read = fixture();
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    if (path.includes("/rayclusters?")) {
+      return Response.json({
+        items: [clusterRow, { ...clusterRow, metadata: { ...clusterRow.metadata, uid: "other", name: "other" } }],
+      });
+    }
+    return Response.json(await read(path.slice("/api-kube".length), init.signal!));
+  });
+  const clusters = render(<RayPage view="clusters" />);
+  await screen.findByRole("option", { name: "lab / other" });
+  fireEvent.change(screen.getByLabelText("RayCluster"), { target: { value: "other" } });
+  clusters.unmount();
+  render(<RayPage view="tasks" />);
+  await screen.findByRole("option", { name: "lab / other" });
+  expect((screen.getByLabelText("RayCluster") as HTMLSelectElement).value).toBe("other");
 });

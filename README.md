@@ -6,9 +6,10 @@ A read-only Ray inspector for Freelens 2.1.x. Select a RayCluster to see its job
 
 1. Keep `freelens-kuberay-extension-0.1.0.tgz` and `freelens-kuberay-extension-0.1.0.tgz.sha256` in the same directory.
 2. Open **Extensions** in Freelens with **Ctrl+Shift+E** or **Cmd+Shift+E**. Enter the absolute path to the tarball and choose **Install**. Enable the extension if disabled.
-3. Open a cluster, choose **Ray** in its sidebar, and select a **RayCluster**. If discovery is limited by RBAC, enter an accessible namespace and choose **Apply**.
-4. Open **Jobs**, set **Status** to **FAILED**, and select a submission or job. Compare the Ray failure time with the termination time, reason, exit code and memory limit for each container. Select the driver pod name to open its native Freelens detail drawer.
-5. In **Workers**, compare a Pending pod’s scheduler message with running pods requesting GPUs. Check their drivers, tasks, live actors and Serve replicas. **Refresh** takes another snapshot.
+3. Open a Kubernetes cluster and expand **Ray** in the Freelens sidebar. Choose **RayClusters** and select a RayCluster. If discovery is limited by RBAC, enter an accessible namespace and choose **Apply**.
+4. Choose **Jobs**, set **Status** to **FAILED**, and expand a job. Compare the Ray failure time with the termination time, reason, exit code and memory limit for each container. Select the driver pod name to open its native Freelens detail drawer.
+5. In **Workers**, compare a Pending pod’s scheduler message with running pods requesting GPUs. The worker cards show observed workloads and expand to show container, node and autoscaler details. **Refresh** takes another snapshot.
+6. Use **Nodes**, **Actors**, **Tasks**, and **Serve replicas** to search the dashboard rows for the selected RayCluster. The **Actors** view requests live actors and the **Tasks** view requests running tasks.
 
 ## Minimum Kubernetes RBAC
 
