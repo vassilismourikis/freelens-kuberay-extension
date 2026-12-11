@@ -4,9 +4,9 @@ Inspect Ray jobs, GPU worker activity, scheduling events, and logs from the **Ra
 
 [Download the latest release](https://github.com/vmourikis/freelens-kuberay-extension/releases/latest) · [Install or update](#install-or-update) · [Troubleshooting](#troubleshooting) · [Kubernetes permissions](#minimum-kubernetes-rbac)
 
-![RayClusters view showing ready worker pods, job and activity counts, cluster configuration, and worker groups](docs/images/rayclusters.png)
+![Freelens desktop with the Ray sidebar expanded and the RayClusters overview showing worker readiness, job counts, and cluster configuration](docs/images/rayclusters.png)
 
-*The screenshots on this page show the extension rendered with synthetic example data.*
+*Screenshots captured in the Freelens 2.1.0 desktop app with the released extension installed and connected to a local demo API serving synthetic workload data.*
 
 ## Install or update
 
@@ -124,4 +124,4 @@ sha256sum -c freelens-kuberay-extension-0.1.0.tgz.sha256
 tar -tzf freelens-kuberay-extension-0.1.0.tgz
 ```
 
-The anonymized tests exercise the rendered failed-job workflow through the native drawer API call, a retained OOMKilled record, reused pod IP and name, CPU-only actor, direct driver, Serve replica, scheduler event, measured zero device utilization, and denied dashboard access. Tests also cover scoped RBAC, missing CRDs, incomplete State replies, idle readings, payload limits and cancellation. Build verification includes inspection of both packaged entry points. Live Freelens installation and live Kubernetes behavior have not been verified in this workspace.
+The synthetic tests exercise the rendered failed-job workflow through the native drawer API call, a retained OOMKilled record, reused pod IP and name, CPU-only actor, direct driver, Serve replica, scheduler event, measured zero device utilization, and denied dashboard access. Tests also cover scoped RBAC, missing CRDs, incomplete State replies, idle readings, payload limits and cancellation. Build verification includes inspection of both packaged entry points. The desktop smoke check exercised the native sidebar and both current and previous pod log requests against the local demo API.
