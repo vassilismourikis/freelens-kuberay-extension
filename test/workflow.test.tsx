@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RayPage } from "../src/renderer/page";
-import { clusterRow, fixture, proxy } from "./fixtures";
+import { clusterRow, droppedTaskEventsResult, fixture, proxy, state } from "./fixtures";
 const showDetails = vi.hoisted(() => vi.fn());
 vi.mock("@freelensapp/extensions", () => ({
   Renderer: { Navigation: { showDetails }, K8sApi: { namespaceStore: { contextNamespaces: ["lab"] } } },
@@ -66,6 +66,80 @@ it("keeps pod details and scheduling events usable when every dashboard request 
   expect(screen.getByText(/0\/2 nodes available/)).toBeTruthy();
   expect(screen.getAllByText("unknown (incomplete activity data)").length).toBeGreaterThan(0);
   expect(screen.getAllByText("OOMKilled").length).toBeGreaterThan(0);
+});
+function workerTasks() {
+  fireEvent.click(screen.getByRole("button", { name: "Workers" }));
+  const worker = screen.getByRole("button", { name: "worker-b" }).closest("article")!;
+  return within(worker).getByText("Tasks in RUNNING state").nextElementSibling?.textContent;
+}
+it("reports Ray 2.52.1 dropped task-status events when no running rows were returned", async () => {
+  const fetcher = mockConnection({ rayVersion: "2.52.1", taskResult: droppedTaskEventsResult });
+  render(<RayPage />);
+  await screen.findByText("Ray tasks · 0 running tasks returned. Ray reports 726,977 dropped task-status events.");
+  const request = fetcher.mock.calls.find(([path]) => path.startsWith("/api-kube" + proxy + "/api/v0/tasks?"));
+  const params = new URLSearchParams(request?.[0].split("?")[1]);
+  expect(params.get("limit")).toBe("1000");
+  expect(params.get("filter_keys")).toBe("state");
+  expect(params.get("filter_predicates")).toBe("=");
+  expect(params.get("filter_values")).toBe("RUNNING");
+  expect(workerTasks()).toBe("unknown (incomplete activity data)");
+});
+it.each([0, 42])("shows no task gap for zero matches with %i task records before filtering", async (total) => {
+  mockConnection({
+    rayVersion: "2.52.1",
+    taskResult: { ...state([]).data.result, total, num_after_truncation: total },
+  });
+  render(<RayPage />);
+  await screen.findByText("2.52.1");
+  expect(screen.queryByText(/^Ray tasks ·/)).toBeNull();
+  expect(workerTasks()).toBe("none reported");
+});
+it("reports how many matching tasks were returned and preserves the rows when limited", async () => {
+  const tasks = Array.from({ length: 1000 }, (_, i) => ({
+    task_id: "task-" + i,
+    name: "step-" + i,
+    state: "RUNNING",
+    job_id: "01000000",
+    node_id: i === 0 ? "node-b" : "node-a",
+  }));
+  mockConnection({
+    rayVersion: "2.52.1",
+    taskResult: { ...state(tasks).data.result, total: 1009, num_after_truncation: 1002, num_filtered: 1001 },
+  });
+  render(<RayPage />);
+  await screen.findByText(
+    "Ray tasks · 1,000 of 1,001 matching tasks returned. Ray reports 7 dropped task-status events.",
+  );
+  expect(workerTasks()).toBe("step-0 · job 01000000 · unknown (incomplete activity data)");
+});
+it("surfaces nonempty warning text from Ray", async () => {
+  mockConnection({
+    taskResult: {
+      ...state([]).data.result,
+      partial_failure_warning: "Task data is incomplete.",
+      warnings: ["", " ", "Some task events are unavailable."],
+    },
+  });
+  render(<RayPage />);
+  await screen.findByText(
+    "Ray tasks · 0 running tasks returned. Task data is incomplete. · Some task events are unavailable.",
+  );
+  expect(workerTasks()).toBe("unknown (incomplete activity data)");
+});
+it("keeps task evidence incomplete when counters are missing", async () => {
+  mockConnection({ rayVersion: "2.52.1", taskResult: { total: 726977, result: [] } });
+  render(<RayPage />);
+  await screen.findByText(
+    "Ray tasks · 0 running tasks returned. Ray task counters are incomplete. Ray reports total = 726,977.",
+  );
+  expect(workerTasks()).toBe("unknown (incomplete activity data)");
+});
+it.each(["2.53.0", null])("reports raw counters when the runtime version is %s", async (rayVersion) => {
+  mockConnection({ rayVersion, taskResult: droppedTaskEventsResult });
+  render(<RayPage />);
+  await screen.findByText(
+    "Ray tasks · 0 running tasks returned. Ray reports total = 726,977, num_after_truncation = 0, num_filtered = 0.",
+  );
 });
 it("cancels outstanding reads on RayCluster selection change and unmount", async () => {
   const pending: AbortSignal[] = [];

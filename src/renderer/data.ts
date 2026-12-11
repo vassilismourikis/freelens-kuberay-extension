@@ -228,16 +228,65 @@ function state<T>(v: unknown, project: (r: Fields) => T): Source<T> {
     (num(result.total) ?? Infinity) > (num(result.num_after_truncation) ?? 0);
   return { items, issue: partial ? "Partial Ray State response" : undefined };
 }
+const formatTaskCount = new Intl.NumberFormat("en-US").format;
+function taskCount(value: unknown) {
+  const count = num(value);
+  return count !== undefined && Number.isSafeInteger(count) && count >= 0 ? count : undefined;
+}
+function taskState(v: unknown, version?: string): Source<ReturnType<typeof task>> {
+  const result = obj(envelope(v).result);
+  const items = rows(result.result).map(task);
+  const total = taskCount(result.total);
+  const truncated = taskCount(result.num_after_truncation);
+  const matched = taskCount(result.num_filtered);
+  const limited = matched !== undefined && matched > items.length;
+  const hasCounters = total !== undefined && truncated !== undefined && matched !== undefined;
+  const consistent = hasCounters && total >= truncated && truncated >= matched && matched >= items.length;
+  const details: string[] = [];
+
+  if (!hasCounters) details.push("Ray task counters are incomplete.");
+  else if (!consistent) details.push("Ray task counters are inconsistent.");
+
+  if (consistent && total > truncated && version === "2.52.1") {
+    // Ray 2.52.1 list_tasks adds num_status_task_events_dropped to num_after_truncation.
+    const dropped = total - truncated;
+    details.push(`Ray reports ${formatTaskCount(dropped)} dropped task-status ${dropped === 1 ? "event" : "events"}.`);
+  } else if (!consistent || total > truncated) {
+    const counts = Object.entries({
+      total,
+      num_after_truncation: truncated,
+      num_filtered: limited ? undefined : matched,
+    })
+      .filter((entry): entry is [string, number] => entry[1] !== undefined)
+      .map(([key, value]) => `${key} = ${formatTaskCount(value)}`);
+    if (counts.length) details.push(`Ray reports ${counts.join(", ")}.`);
+  }
+
+  const warnings = Array.isArray(result.warnings) ? result.warnings : [result.warnings];
+  const warningText = [result.partial_failure_warning, ...warnings].map((value) => str(value)?.trim()).filter(Boolean);
+  if (warningText.length) details.push(warningText.join(" · "));
+
+  if (!limited && !details.length) return { items };
+  const returned = limited
+    ? `${formatTaskCount(items.length)} of ${formatTaskCount(matched)} matching tasks returned.`
+    : `${formatTaskCount(items.length)} running ${items.length === 1 ? "task" : "tasks"} returned.`;
+  return { items, issue: [returned, ...details].join(" ") };
+}
 export async function rayData(read: Read, proxy: string, signal: AbortSignal) {
-  const source = <T>(path: string, parse: (v: unknown) => Source<T>) =>
+  const source = <T>(path: string, parse: (v: unknown) => Source<T> | Promise<Source<T>>) =>
     protect(async () => parse(await read(proxy + path, signal)), signal);
   const query = "?detail=true&limit=1000&timeout=8";
   const filter = (value: string) => "&filter_keys=state&filter_predicates=%3D&filter_values=" + value;
+  const runtimeVersion = source("/api/version", (v) => {
+    const version = str(obj(v).ray_version);
+    if (!version) throw Error("Runtime version unavailable");
+    return { items: [version] };
+  });
   const [jobs, nodes, actors, tasks, serve, summary, idle, version] = await Promise.all([
     source("/api/jobs/", (v) => ({ items: rows(v).map(rayJob) })),
     source("/api/v0/nodes" + query, (v) => state(v, rayNode)),
     source("/api/v0/actors" + query + filter("ALIVE"), (v) => state(v, actor)),
-    source("/api/v0/tasks" + query + filter("RUNNING"), (v) => state(v, task)),
+    source("/api/v0/tasks" + query + filter("RUNNING"), async (v) => taskState(v, (await runtimeVersion).items[0])),
     source("/api/serve/applications/", (v) => ({ items: replicas(v) })),
     source("/nodes?view=summary", (v) => ({ items: nodeSummary(v) })),
     source("/api/cluster_status", (v) => {
@@ -246,11 +295,7 @@ export async function rayData(read: Read, proxy: string, signal: AbortSignal) {
       const at = time((num(status.time) ?? 0) * 1000);
       return { items: Object.entries(obj(report.idleTimeMap)).map(([id, value]) => ({ id, ms: num(value), at })) };
     }),
-    source("/api/version", (v) => {
-      const version = str(obj(v).ray_version);
-      if (!version) throw Error("Runtime version unavailable");
-      return { items: [version] };
-    }),
+    runtimeVersion,
   ]);
   return { jobs, nodes, actors, tasks, serve, summary, idle, version };
 }

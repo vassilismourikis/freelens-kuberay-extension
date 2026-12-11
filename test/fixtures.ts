@@ -1,4 +1,4 @@
-// Synthetic Kubernetes and Ray wire responses. Addresses are RFC 5737 examples.
+// Kubernetes and Ray wire fixtures. Addresses are RFC 5737 examples.
 import type { Read } from "../src/renderer/data";
 
 export const created = "2025-01-03T08:00:00Z",
@@ -128,7 +128,21 @@ const nodes = [
 ];
 export const envelope = (data: unknown) => ({ result: true, data });
 export const proxy = "/api/v1/namespaces/lab/services/dashboard-route:inspect/proxy";
-export function fixture(options: { denied?: boolean; pods?: unknown[]; drawerUid?: string } = {}): Read {
+export const droppedTaskEventsResult = {
+  total: 726977,
+  num_after_truncation: 0,
+  num_filtered: 0,
+  result: [],
+  partial_failure_warning: "",
+  warnings: null,
+};
+export function fixture(options: {
+  denied?: boolean;
+  pods?: unknown[];
+  drawerUid?: string;
+  rayVersion?: string | null;
+  taskResult?: unknown;
+} = {}): Read {
   return async (path, signal) => {
     signal.throwIfAborted();
     const [url] = path.split("?");
@@ -136,7 +150,7 @@ export function fixture(options: { denied?: boolean; pods?: unknown[]; drawerUid
       if (options.denied) throw Error("Access denied (HTTP 403)");
       switch (url.slice(proxy.length)) {
         case "/api/version":
-          return { version: "4", ray_version: "2.53.0" };
+          return { version: "4", ray_version: options.rayVersion === undefined ? "2.53.0" : options.rayVersion };
         case "/api/jobs/":
           return rayJobs;
         case "/api/v0/nodes":
@@ -153,6 +167,7 @@ export function fixture(options: { denied?: boolean; pods?: unknown[]; drawerUid
             },
           ]);
         case "/api/v0/tasks":
+          if (options.taskResult !== undefined) return envelope({ result: options.taskResult });
           return state([{ task_id: "task-b", name: "step", state: "RUNNING", job_id: "01000000", node_id: "node-b" }]);
         case "/api/serve/applications/":
           return {
