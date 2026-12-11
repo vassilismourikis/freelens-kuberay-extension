@@ -1,21 +1,63 @@
-# freelens-kuberay-extension
+# KubeRay for Freelens
 
-A read-only Ray inspector for Freelens 2.1.x. Select a RayCluster to see its jobs, the pods hosting their drivers, and the workloads on its GPU workers. All reads use the active cluster frame and its existing Kubernetes credentials. The extension requires no in-cluster installation.
+Inspect Ray jobs, GPU worker activity, scheduling events, and logs from the **Ray** section of the Freelens cluster sidebar. The extension is built for Freelens 2.1.x and uses your existing Kubernetes credentials for read-only access.
 
-## Install and inspect a failed job
+[Download the latest release](https://github.com/vassilismourikis/freelens-kuberay-extension/releases/latest) · [Install or update](#install-or-update) · [Troubleshooting](#troubleshooting) · [Kubernetes permissions](#minimum-kubernetes-rbac)
 
-1. Keep `freelens-kuberay-extension-0.1.0.tgz` and `freelens-kuberay-extension-0.1.0.tgz.sha256` in the same directory.
-2. Open **Extensions** in Freelens with **Ctrl+Shift+E** or **Cmd+Shift+E**. Enter the absolute path to the tarball and choose **Install**. Enable the extension if disabled.
-3. Open a Kubernetes cluster and expand **Ray** in the Freelens sidebar. Choose **RayClusters** and select a RayCluster. If discovery is limited by RBAC, enter an accessible namespace and choose **Apply**.
-4. Choose **Jobs**, set **Status** to **FAILED**, and expand a job. Compare the Ray failure time with the termination time, reason, exit code and memory limit for each container. Select the driver pod name to open its native Freelens detail drawer.
-5. In **Workers**, compare a Pending pod’s scheduler message with running pods requesting GPUs. The worker cards show observed workloads and expand to show container, node and autoscaler details. **Refresh** takes another snapshot.
-6. Use **Nodes**, **Actors**, **Tasks**, and **Serve replicas** to search the dashboard rows for the selected RayCluster. The **Actors** view requests live actors and the **Tasks** view requests running tasks.
+![RayClusters view showing ready worker pods, job and activity counts, cluster configuration, and worker groups](docs/images/rayclusters.png)
+
+*The screenshots on this page show the extension rendered with synthetic example data.*
+
+## Install or update
+
+1. Download the installable `.tgz` and its matching `.tgz.sha256` from **Assets** on the latest release. Save both in the same directory. [Latest release](https://github.com/vassilismourikis/freelens-kuberay-extension/releases/latest)
+2. In Freelens, open **Extensions** with **Ctrl+Shift+E** or **Cmd+Shift+E** on macOS. Enter the absolute path to the `.tgz` file and choose **Install**. Installing the new tarball replaces an existing installation of the extension. [Freelens installation behavior](https://github.com/freelensapp/freelens/blob/v2.1.0/docs/extensions/api.md#delivery)
+3. Open your Kubernetes cluster, expand **Ray** in the left sidebar, and select **RayClusters**. Choose a RayCluster in the dropdown. If you have namespace-scoped access, enter its namespace and choose **Apply**.
+
+Dashboard data requires access to the selected RayCluster's head Service proxy. Kubernetes pod and scheduling evidence can still be available when that proxy is unavailable. See the [permissions table](#minimum-kubernetes-rbac) for each view.
+
+## What you can inspect
+
+| View | What it shows |
+| --- | --- |
+| **RayClusters** | Cluster configuration, Ray version, worker groups, and observed job and activity counts. |
+| **Jobs** | Search and filter jobs. Expand a row for failure timing, matched driver pod, container terminations, and logs. |
+| **Workers** | Pending pod scheduler messages, Kubernetes GPU requests, measured GPU utilization where reported, and Ray workloads observed on each worker. |
+| **Nodes** | Ray node states, addresses, IDs, and lifecycle times. |
+| **Actors** and **Tasks** | Search the live actor rows and running task rows returned by Ray. |
+| **Serve replicas** | Search replicas by application, deployment, actor, node, or state. |
+
+The selected RayCluster carries across views in the same Freelens cluster window. Use **Refresh** to collect a fresh snapshot.
+
+## Investigate a failed job
+
+1. Open **Ray → Jobs**, set **Status** to **FAILED**, and expand a job row.
+2. Compare the **Failure time** with the driver's container termination time, reason, exit code, and memory limit. The current and previous container instances are listed separately.
+3. Select the driver pod name to open the native Freelens pod drawer, or choose **View Ray job logs** to read submission output inline.
+
+![Expanded failed Ray job showing its failure time, matched driver pod, job log output, and a previous OOMKilled container](docs/images/job-evidence.png)
+
+## Investigate a pending GPU worker
+
+Open **Ray → Workers** and read the **Scheduling evidence** on the pending worker. Compare the scheduler's message with the **Kubernetes GPU requests** on running workers. Their cards show logical Ray resource usage, measured GPU utilization where available, and observed drivers, actors, tasks, and Serve replicas.
+
+![Workers view showing a pending worker's FailedScheduling event and requested GPU resources](docs/images/worker-scheduling.png)
 
 ## View logs
 
 - Expand a submitted job and choose **View Ray job logs** to read its Ray Jobs API output. **View driver pod logs** appears when the extension identifies the driver pod.
 - Choose **View worker pod logs** on a worker card or **View head pod logs** in the cluster configuration. Select the container and **Current** or **Previous** instance. Pod log requests are limited to 200 lines and 256 KiB.
 - **Refresh logs** takes another snapshot. Closing the log view cancels any current read.
+
+## Troubleshooting
+
+| What you see | What to check |
+| --- | --- |
+| **Ray** is missing from the sidebar | Open the Extensions screen and check that KubeRay is installed and enabled. Then open a Kubernetes cluster in Freelens. |
+| **No RayClusters visible in this scope** | Enter the namespace where KubeRay created the RayCluster and choose **Apply**. Check `list` access to `rayclusters.ray.io` there. |
+| **Head Service unavailable**, **Access denied**, or missing Ray rows | Check that the selected RayCluster has a head Service exposing its dashboard port. Confirm `list` access to `services` and `get` access to `services/proxy`. The Ray dashboard can apply its own authentication. |
+| **Access denied** when opening pod logs | Check `get` access to both `pods` and `pods/log` in the pod's namespace. Choose **Previous** to read output from a prior container instance if Kubernetes still retains it. |
+| **Ray tasks** shows dropped task-status events | The event count describes missing telemetry. Use the rows Ray returned and other workload evidence when assessing worker activity. |
 
 ## Minimum Kubernetes RBAC
 
@@ -25,7 +67,7 @@ Grant the individual permissions needed in each inspected namespace. A namespace
 | --- | --- | --- | --- |
 | Discover RayClusters, specs and worker groups | `ray.io` | `rayclusters` | `list` |
 | Observe readiness, worker requests, container status and correlate driver pods | core | `pods` | `list` |
-| Recheck pod UID and open its native drawer | core | `pods` | `get` |
+| Recheck pod UID for logs and the native drawer | core | `pods` | `get` |
 | Include associated KubeRay submissions and deployment status | `ray.io` | `rayjobs` | `list` |
 | Discover the dashboard Service and its exposed port | core | `services` | `list` |
 | Read Ray jobs, job output, nodes, actors, tasks, Serve, autoscaler and metrics | core | `services/proxy` | `get` |
@@ -33,6 +75,14 @@ Grant the individual permissions needed in each inspected namespace. A namespace
 | Read retained scheduler evidence | core | `events` | `list` |
 
 An all-namespaces RayCluster list requires cluster-wide list permission for that resource. After a denial the inspector tries namespaces already known to Freelens. A typed namespace works without permission to list namespaces or CRD definitions. The host manages permissions for any additional tabs opened in its native drawer.
+
+Use the same Kubernetes context and identity as Freelens. Replace `ray-workloads` with the namespace you want to inspect. [Kubernetes authorization checks](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/)
+
+```sh
+kubectl auth can-i list rayclusters.ray.io -n ray-workloads
+kubectl auth can-i get services --subresource=proxy -n ray-workloads
+kubectl auth can-i get pods --subresource=log -n ray-workloads
+```
 
 ## Evidence and limits
 
