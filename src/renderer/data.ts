@@ -17,7 +17,7 @@ import {
   task,
   time,
 } from "./schema";
-import type { Cluster, Fields } from "./schema";
+import type { Cluster, Fields, Pod } from "./schema";
 
 export type Read = (path: string, signal: AbortSignal) => Promise<unknown>;
 class HttpError extends Error {
@@ -32,7 +32,7 @@ class HttpError extends Error {
   }
 }
 const maxBytes = 8 * 1024 * 1024;
-export const readCluster: Read = async (path, parent) => {
+async function readClusterBody(path: string, parent: AbortSignal, accept: string) {
   const request = new AbortController();
   const signal = AbortSignal.any([parent, request.signal]);
   const timer = setTimeout(() => request.abort(), 12000);
@@ -44,7 +44,7 @@ export const readCluster: Read = async (path, parent) => {
       redirect: "error",
       cache: "no-store",
       signal,
-      headers: { Accept: "application/json" },
+      headers: { Accept: accept },
     });
     if (!response.ok) throw new HttpError(response.status);
     if (!response.body || Number(response.headers.get("content-length")) > maxBytes)
@@ -60,11 +60,7 @@ export const readCluster: Read = async (path, parent) => {
       if (size > maxBytes) throw Error("Response exceeds 8 MiB");
       chunks.push(decoder.decode(part.value, { stream: true }));
     }
-    try {
-      return JSON.parse(chunks.join("") + decoder.decode()) as unknown;
-    } catch {
-      throw Error("Unexpected response format");
-    }
+    return chunks.join("") + decoder.decode();
   } catch (e) {
     if (parent.aborted) throw parent.reason;
     if (request.signal.aborted) throw Error("Timed out after 12 seconds");
@@ -74,6 +70,14 @@ export const readCluster: Read = async (path, parent) => {
   } finally {
     clearTimeout(timer);
     request.abort();
+  }
+}
+export const readCluster: Read = async (path, signal) => {
+  const body = await readClusterBody(path, signal, "application/json");
+  try {
+    return JSON.parse(body) as unknown;
+  } catch {
+    throw Error("Unexpected response format");
   }
 };
 export type Source<T> = { items: T[]; issue?: string };
@@ -301,3 +305,32 @@ export async function rayData(read: Read, proxy: string, signal: AbortSignal) {
 }
 export type RayData = Awaited<ReturnType<typeof rayData>>;
 export const podPath = (p: { ns: string; name: string }) => "/api/v1" + nsPath(p.ns) + "/pods/" + segment(p.name);
+
+export async function checkPodIdentity(p: Pick<Pod, "ns" | "name" | "uid">, signal: AbortSignal) {
+  const row = obj(await readCluster(podPath(p), signal));
+  signal.throwIfAborted();
+  if (obj(row.metadata).uid !== p.uid) throw Error("Pod identity changed. Refresh this view.");
+}
+
+export async function readJobLogs(proxy: string, submission: string, signal: AbortSignal) {
+  const { logs } = obj(await readCluster(`${proxy}/api/jobs/${segment(submission)}/logs`, signal));
+  if (typeof logs !== "string") throw Error("Unexpected Ray log response");
+  return logs;
+}
+
+export const podLogLines = 200;
+export const logDisplayLimit = 256 * 1024;
+
+export async function readPodLogs(p: Pod, container: string, previous: boolean, signal: AbortSignal) {
+  const params = new URLSearchParams({
+    container,
+    tailLines: String(podLogLines),
+    limitBytes: String(logDisplayLimit),
+  });
+  if (previous) params.set("previous", "true");
+  await checkPodIdentity(p, signal);
+  const logs = await readClusterBody(`${podPath(p)}/log?${params}`, signal, "text/plain");
+  // The log subresource is addressed by name, so verify the pod still has the same UID after reading it.
+  await checkPodIdentity(p, signal);
+  return logs;
+}

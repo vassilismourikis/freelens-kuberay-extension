@@ -310,3 +310,31 @@
   color: var(--ray-muted);
   margin-top: 3px;
 }
+.ray-log-disclosure {
+  margin: 12px 0;
+}
+.ray-log-panel {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ray-border);
+  border-radius: 6px;
+  background: var(--contentColor);
+}
+.ray-log-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 12px;
+}
+.ray-log-toolbar .ray-log-limit {
+  margin: 0 0 6px auto;
+  color: var(--ray-muted);
+}
+.ray-log-panel pre {
+  max-height: 24rem;
+  overflow: auto;
+  background: var(--ray-surface);
+  font:
+    12px / 1.6 ui-monospace,
+    monospace;
+}

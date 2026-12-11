@@ -1,9 +1,9 @@
 import { Renderer } from "@freelensapp/extensions";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { podPath, readCluster } from "./data";
+import { checkPodIdentity, podPath } from "./data";
 import type { KubeData, RayData } from "./data";
 import { activity, jobsFor, nodeForJob, snapshot, versionHint } from "./evidence";
-import { obj } from "./schema";
+import { JobLogs, PodLogs } from "./logs";
 import type { Cluster, Job, Pod, container } from "./schema";
 import { fmt, Status, unknown } from "./ui";
 
@@ -43,12 +43,8 @@ export function PodLink({ p }: { p: Pod }) {
     request.current = ctl;
     setIssue("");
     try {
-      const row = obj(await readCluster(podPath(p), ctl.signal));
+      await checkPodIdentity(p, ctl.signal);
       ctl.signal.throwIfAborted();
-      if (obj(row.metadata).uid !== p.uid) {
-        setIssue("Pod identity changed. Refresh this view.");
-        return;
-      }
       Renderer.Navigation.showDetails(podPath(p));
     } catch (e) {
       if (!ctl.signal.aborted) setIssue(e instanceof Error ? e.message : "Pod unavailable");
@@ -65,6 +61,7 @@ export function PodLink({ p }: { p: Pod }) {
 }
 export function Clusters({ c, k, ray, busy }: ViewProps & { busy: boolean }) {
   const heads = k.pods.items.filter((p) => p.labels["ray.io/node-type"] === "head");
+  const head = c.head ? heads.find((p) => p.name === c.head) : heads.length === 1 ? heads[0] : undefined;
   const workers = k.pods.items.filter((p) => p.labels["ray.io/node-type"] === "worker" && !p.deleted);
   const ready = workers.filter((p) => p.ready).length;
   const metrics = [
@@ -97,12 +94,13 @@ export function Clusters({ c, k, ray, busy }: ViewProps & { busy: boolean }) {
             Namespace: c.ns,
             "Ray version (spec)": c.version,
             "Dashboard runtime version": ray?.version.items[0],
-            "Head pod": c.head ?? (heads.length === 1 ? heads[0].name : unknown),
+            "Head pod": c.head ?? head?.name,
             "Dashboard Service proxy": k.proxy?.split("/services/")[1]?.split("/")[0] ?? unknown,
             "In-tree autoscaling": c.autoscaling === undefined ? unknown : c.autoscaling ? "enabled" : "disabled",
             "Cluster idle timeout": sec(c.idle),
           }}
         />
+        {head && <PodLogs pod={head} title="head pod logs" />}
       </section>
       <h2>Worker groups</h2>
       {!c.groups.length ? (
@@ -190,7 +188,7 @@ function Containers({ p }: { p: Pod }) {
     </div>
   );
 }
-function JobDetail({ job, ray, evidence }: ViewProps & { job: Job; evidence: Snapshot }) {
+function JobDetail({ job, k, ray, evidence }: ViewProps & { job: Job; evidence: Snapshot }) {
   const match = evidence.matches.get(job.key)!;
   const p = match.pod;
   const incarnation = nodeForJob(job, p, evidence.nodes);
@@ -206,6 +204,8 @@ function JobDetail({ job, ray, evidence }: ViewProps & { job: Job; evidence: Sna
           "Driver exit code": job.exit,
         }}
       />
+      {k.proxy && job.submission && job.type !== "DRIVER" && <JobLogs proxy={k.proxy} submission={job.submission} />}
+      {p && <PodLogs pod={p} title="driver pod logs" />}
       {p && (
         <>
           <h3>Container terminations</h3>
@@ -448,6 +448,7 @@ function Worker({ p, c, k, ray, evidence, previousIdle }: { p: Pod; evidence: Sn
           ),
         }}
       />
+      <PodLogs pod={p} title="worker pod logs" />
       <details
         className="ray-disclosure"
         open={p.containers.some((container) => container.current || container.previous)}

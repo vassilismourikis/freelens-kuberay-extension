@@ -11,6 +11,12 @@ A read-only Ray inspector for Freelens 2.1.x. Select a RayCluster to see its job
 5. In **Workers**, compare a Pending pod’s scheduler message with running pods requesting GPUs. The worker cards show observed workloads and expand to show container, node and autoscaler details. **Refresh** takes another snapshot.
 6. Use **Nodes**, **Actors**, **Tasks**, and **Serve replicas** to search the dashboard rows for the selected RayCluster. The **Actors** view requests live actors and the **Tasks** view requests running tasks.
 
+## View logs
+
+- Expand a submitted job and choose **View Ray job logs** to read its Ray Jobs API output. **View driver pod logs** appears when the extension identifies the driver pod.
+- Choose **View worker pod logs** on a worker card or **View head pod logs** in the cluster configuration. Select the container and **Current** or **Previous** instance. Pod log requests are limited to 200 lines and 256 KiB.
+- **Refresh logs** takes another snapshot. Closing the log view cancels any current read.
+
 ## Minimum Kubernetes RBAC
 
 Grant the individual permissions needed in each inspected namespace. A namespaced Role and RoleBinding suffice when the operator supplies the namespace.
@@ -22,7 +28,8 @@ Grant the individual permissions needed in each inspected namespace. A namespace
 | Recheck pod UID and open its native drawer | core | `pods` | `get` |
 | Include associated KubeRay submissions and deployment status | `ray.io` | `rayjobs` | `list` |
 | Discover the dashboard Service and its exposed port | core | `services` | `list` |
-| Read Ray jobs, nodes, actors, tasks, Serve, autoscaler and metrics | core | `services/proxy` | `get` |
+| Read Ray jobs, job output, nodes, actors, tasks, Serve, autoscaler and metrics | core | `services/proxy` | `get` |
+| Read container logs | core | `pods/log` | `get` |
 | Read retained scheduler evidence | core | `events` | `list` |
 
 An all-namespaces RayCluster list requires cluster-wide list permission for that resource. After a denial the inspector tries namespaces already known to Freelens. A typed namespace works without permission to list namespaces or CRD definitions. The host manages permissions for any additional tabs opened in its native drawer.

@@ -27,12 +27,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
   showDetails.mockClear();
 });
-function mockConnection(options: Parameters<typeof fixture>[0] = {}) {
+function mockConnection(
+  options: Parameters<typeof fixture>[0] = {},
+  logResponse?: (path: string, request: RequestInit) => Response | Promise<Response> | undefined,
+) {
   const read = fixture(options);
   const fetcher = vi.fn(async (path: string, init: RequestInit) => {
     expect(init.method).toBe("GET");
     expect(path.startsWith("/api-kube/")).toBe(true);
     if (options.denied && path.includes("/proxy/")) return new Response(null, { status: 403 });
+    const response = logResponse?.(path, init);
+    if (response) return response;
     return Response.json(await read(path.slice("/api-kube".length), init.signal!));
   });
   vi.stubGlobal("fetch", fetcher);
@@ -59,6 +64,86 @@ it("withholds the drawer when a name has been reused before the click", async ()
   fireEvent.click(within(detail).getByRole("button", { name: "worker-a" }));
   await screen.findByText(/Pod identity changed/);
   expect(showDetails).not.toHaveBeenCalled();
+});
+it("loads submitted job output as text only after opening the log view", async () => {
+  const path = "/api-kube" + proxy + "/api/jobs/batch-1/logs";
+  const output = "Starting batch\n<img src=x>\nTraining failed\n";
+  const fetcher = mockConnection({}, (url) => (url === path ? Response.json({ logs: output }) : undefined));
+  const job = await selectFailedJob();
+  expect(fetcher.mock.calls.some(([url]) => url === path)).toBe(false);
+  fireEvent.click(within(job).getByRole("button", { name: "View Ray job logs" }));
+  const logs = within(job).getByRole("region", { name: "Ray job logs" });
+  const text = await within(logs).findByLabelText("Log output");
+  expect(text.textContent).toBe(output);
+  expect(text.querySelector("img")).toBeNull();
+  fireEvent.click(within(logs).getByRole("button", { name: "Refresh logs" }));
+  await waitFor(() => expect(fetcher.mock.calls.filter(([url]) => url === path)).toHaveLength(2));
+});
+it("reports a denied job log request in the log panel", async () => {
+  mockConnection({}, (url) =>
+    url.endsWith("/api/jobs/batch-1/logs") ? new Response(null, { status: 403 }) : undefined,
+  );
+  const job = await selectFailedJob();
+  fireEvent.click(within(job).getByRole("button", { name: "View Ray job logs" }));
+  const logs = within(job).getByRole("region", { name: "Ray job logs" });
+  expect((await within(logs).findByRole("alert")).textContent).toBe("Access denied (HTTP 403)");
+});
+it("cancels the log request when its panel closes", async () => {
+  let logSignal: AbortSignal | undefined;
+  mockConnection({}, (url, init) => {
+    if (!url.endsWith("/api/jobs/batch-1/logs")) return undefined;
+    const signal = init.signal!;
+    logSignal = signal;
+    return new Promise<Response>((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  });
+  const job = await selectFailedJob();
+  fireEvent.click(within(job).getByRole("button", { name: "View Ray job logs" }));
+  await waitFor(() => expect(logSignal?.aborted).toBe(false));
+  fireEvent.click(within(job).getByRole("button", { name: "Hide Ray job logs" }));
+  expect(logSignal?.aborted).toBe(true);
+});
+it("reads the selected worker container and previous instance with bounded log requests", async () => {
+  const path = "/api-kube/api/v1/namespaces/lab/pods/worker-a/log?";
+  const fetcher = mockConnection({}, (url) => {
+    if (!url.startsWith(path)) return;
+    const params = new URLSearchParams(url.slice(path.length));
+    return new Response(`${params.get("container")} ${params.get("previous") === "true" ? "previous" : "current"}`);
+  });
+  render(<RayPage view="workers" />);
+  const namedWorker = await screen.findByRole("button", { name: "worker-a" });
+  const worker = within(namedWorker.closest("article")!);
+  fireEvent.click(worker.getByRole("button", { name: "View worker pod logs" }));
+  const logs = within(worker.getByRole("region", { name: "worker pod logs" }));
+  await logs.findByText("compute current");
+  fireEvent.change(logs.getByLabelText("Container"), { target: { value: "observer" } });
+  await logs.findByText("observer current");
+  fireEvent.change(logs.getByLabelText("Instance"), { target: { value: "previous" } });
+  await logs.findByText("observer previous");
+  const requests = fetcher.mock.calls.filter(([url]) => url.startsWith(path));
+  expect(requests.map(([url]) => new URLSearchParams(url.slice(path.length)).get("tailLines"))).toEqual([
+    "200",
+    "200",
+    "200",
+  ]);
+  expect(requests.every(([url]) => new URLSearchParams(url.slice(path.length)).get("limitBytes") === "262144")).toBe(
+    true,
+  );
+});
+it("withholds pod log output if the pod UID changes during the read", async () => {
+  const path = "/api-kube/api/v1/namespaces/lab/pods/worker-a";
+  let identityChecks = 0;
+  mockConnection({}, (url) => {
+    if (url === path && ++identityChecks === 2) return Response.json({ metadata: { uid: "replacement" } });
+    if (url.startsWith(path + "/log?")) return new Response("log from an unverified pod");
+    return undefined;
+  });
+  const job = await selectFailedJob();
+  fireEvent.click(within(job).getByRole("button", { name: "View driver pod logs" }));
+  const logs = within(within(job).getByRole("region", { name: "driver pod logs" }));
+  expect((await logs.findByRole("alert")).textContent).toMatch(/Pod identity changed/);
+  expect(logs.queryByLabelText("Log output")).toBeNull();
 });
 it("keeps pod details and scheduling events usable when every dashboard request gets 403", async () => {
   mockConnection({ denied: true });
