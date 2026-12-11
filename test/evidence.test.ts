@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { dashboard, discover, kubernetes, rayData, readCluster } from "../src/renderer/data";
+import { dashboard, discover, kubernetes, rayData, readCluster, readPodLogs } from "../src/renderer/data";
 import { activity, driver, jobsFor, snapshot, versionHint } from "../src/renderer/evidence";
 import { cluster, pod, rayJob, nodeSummary } from "../src/renderer/schema";
 import {
@@ -131,6 +131,29 @@ describe("pod and Ray evidence", () => {
     try {
       await expect(readCluster(proxy + "/api/jobs/", signal)).rejects.toThrow("exceeds 8 MiB");
       expect(fetcher.mock.calls[0][1]).toMatchObject({ method: "GET", redirect: "error", mode: "same-origin" });
+    } finally {
+      fetcher.mockRestore();
+    }
+  });
+  it.each([false, true])("accepts plain-text pod logs on the first request (previous=%s)", async (previous) => {
+    const path = "/api-kube/api/v1/namespaces/lab/pods/worker-a";
+    const output = "Starting worker\n  Connection timed out\nRetrying…\n";
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (String(url) === path) return Response.json(retained);
+      if (new Headers(init?.headers).get("Accept") !== "*/*") return new Response(null, { status: 406 });
+      return new Response(output, { headers: { "Content-Type": "text/plain" } });
+    });
+    try {
+      await expect(readPodLogs(pod(retained), "compute", previous, signal)).resolves.toBe(output);
+      expect(
+        fetcher.mock.calls.map(([url, init]) => [String(url).split("?")[0], new Headers(init?.headers).get("Accept")]),
+      ).toEqual([
+        [path, "application/json"],
+        [path + "/log", "*/*"],
+        [path, "application/json"],
+      ]);
+      const query = new URLSearchParams(String(fetcher.mock.calls[1][0]).split("?")[1]);
+      expect(query.get("previous")).toBe(previous ? "true" : null);
     } finally {
       fetcher.mockRestore();
     }

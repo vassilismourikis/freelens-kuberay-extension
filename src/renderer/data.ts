@@ -329,7 +329,8 @@ export async function readPodLogs(p: Pod, container: string, previous: boolean, 
   });
   if (previous) params.set("previous", "true");
   await checkPodIdentity(p, signal);
-  const logs = await readClusterBody(`${podPath(p)}/log?${params}`, signal, "text/plain");
+  // OpenShift can reject an explicit text/plain Accept header for the log subresource.
+  const logs = await readClusterBody(`${podPath(p)}/log?${params}`, signal, "*/*");
   // The log subresource is addressed by name, so verify the pod still has the same UID after reading it.
   await checkPodIdentity(p, signal);
   return logs;
